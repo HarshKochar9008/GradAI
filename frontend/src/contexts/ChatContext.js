@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
-import axios from 'axios';
 import toast from 'react-hot-toast';
+import { useSelector, useDispatch } from 'react-redux';
+import { updateUser } from '../store/slices/authSlice';
 
 const ChatContext = createContext();
 
@@ -18,6 +19,8 @@ export const ChatProvider = ({ children }) => {
   const [messages, setMessages] = useState([]);
   const [loading, setLoading] = useState(false);
   const [sendingMessage, setSendingMessage] = useState(false);
+  const dispatch = useDispatch();
+  const user = useSelector((state) => state.auth.user);
 
   // Load conversations on mount
   useEffect(() => {
@@ -120,6 +123,9 @@ export const ChatProvider = ({ children }) => {
       // Request AI response
       await requestAIResponse(targetConversationId);
 
+      // Refresh user data to update credits
+      await refreshUserData();
+
     } catch (error) {
       console.error('Failed to send message:', error);
       
@@ -139,6 +145,9 @@ export const ChatProvider = ({ children }) => {
       const aiMessage = response.data.message;
       
       setMessages(prev => [...prev, aiMessage]);
+      
+      // Refresh user data to update credits after AI response
+      await refreshUserData();
     } catch (error) {
       console.error('Failed to get AI response:', error);
       const message = error.response?.data?.message || 'Failed to get AI response';
@@ -149,6 +158,15 @@ export const ChatProvider = ({ children }) => {
   const clearConversation = () => {
     setSelectedConversation(null);
     setMessages([]);
+  };
+
+  const refreshUserData = async () => {
+    try {
+      const response = await axios.get('/api/auth/verify');
+      dispatch(updateUser(response.data.user));
+    } catch (error) {
+      console.error('Failed to refresh user data:', error);
+    }
   };
 
   const value = {

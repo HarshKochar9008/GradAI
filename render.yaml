@@ -1,0 +1,60 @@
+services:
+  # Backend Service
+  - type: web
+    name: gradai-backend
+    env: node
+    buildCommand: cd backend && npm install
+    startCommand: cd backend && npm start
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: 5000
+      - key: JWT_SECRET
+        generateValue: true
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: MONGODB_URI
+        fromDatabase:
+          name: gradai-mongodb
+          property: connectionString
+      - key: OLLAMA_BASE_URL
+        value: https://gradai-ollama.onrender.com
+      - key: OLLAMA_MODEL
+        value: llama2
+      - key: MAX_TOKENS
+        value: 2048
+      - key: TEMPERATURE
+        value: 0.7
+      - key: DEFAULT_CREDITS
+        value: 1000
+      - key: CLIENT_URL
+        value: https://gradai-frontend.onrender.com
+      - key: BACKEND_URL
+        value: https://gradai-backend.onrender.com
+
+  # Frontend Service
+  - type: web
+    name: gradai-frontend
+    env: static
+    buildCommand: cd frontend && npm install && npm run build
+    staticPublishPath: ./frontend/build
+    envVars:
+      - key: REACT_APP_BACKEND_URL
+        value: https://gradai-backend.onrender.com
+      - key: REACT_APP_CLIENT_URL
+        value: https://gradai-frontend.onrender.com
+
+  # Ollama Service (Note: This is a simplified setup - Ollama on Render may have limitations)
+  - type: web
+    name: gradai-ollama
+    env: docker
+    dockerfilePath: ./ollama.Dockerfile
+    envVars:
+      - key: OLLAMA_HOST
+        value: 0.0.0.0
+
+databases:
+  - name: gradai-mongodb
+    databaseName: ai_chat_platform
+    user: gradai_user

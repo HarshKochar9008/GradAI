@@ -1,0 +1,84 @@
+version: '3.8'
+
+services:
+  mongo:
+    image: mongo:6
+    container_name: gradai-mongo
+    restart: unless-stopped
+    ports:
+      - "27017:27017"
+    volumes:
+      - ./.data/mongo:/data/db
+    command: ["--wiredTigerCacheSizeGB", "1"]
+    environment:
+      - MONGO_INITDB_ROOT_USERNAME=admin
+      - MONGO_INITDB_ROOT_PASSWORD=password
+
+  ollama:
+    image: ollama/ollama:latest
+    container_name: gradai-ollama
+    restart: unless-stopped
+    environment:
+      - OLLAMA_HOST=0.0.0.0
+    ports:
+      - "11434:11434"
+    volumes:
+      - ./.data/ollama:/root/.ollama
+    # Automatically pull a model on startup
+    command: >
+      sh -c "ollama serve & sleep 10 && ollama pull llama2 && wait"
+
+  backend:
+    build: 
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: gradai-backend
+    restart: unless-stopped
+    ports:
+      - "5000:5000"
+    environment:
+      - NODE_ENV=production
+      - PORT=5000
+      - MONGODB_URI=mongodb://admin:password@mongo:27017/ai_chat_platform?authSource=admin
+      - OLLAMA_BASE_URL=http://ollama:11434
+      - OLLAMA_MODEL=llama2
+      - JWT_SECRET=${JWT_SECRET:-your_jwt_secret_key_here}
+      - GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID}
+      - GOOGLE_CLIENT_SECRET=${GOOGLE_CLIENT_SECRET}
+      - SESSION_SECRET=${SESSION_SECRET:-your_session_secret_here}
+      - CLIENT_URL=${CLIENT_URL:-http://localhost:3000}
+      - BACKEND_URL=${BACKEND_URL:-http://localhost:5000}
+      - MAX_TOKENS=2048
+      - TEMPERATURE=0.7
+      - DEFAULT_CREDITS=1000
+    depends_on:
+      - mongo
+      - ollama
+    volumes:
+      - ./backend:/app
+      - /app/node_modules
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: gradai-frontend
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      - REACT_APP_BACKEND_URL=${BACKEND_URL:-http://localhost:5000}
+      - REACT_APP_CLIENT_URL=${CLIENT_URL:-http://localhost:3000}
+    depends_on:
+      - backend
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+
+volumes:
+  mongo-data:
+    driver: local
+  ollama-data:
+    driver: local
+
+
