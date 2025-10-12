@@ -23,6 +23,7 @@ import {
 } from '@mui/icons-material';
 import { loginUser } from '../store/slices/authSlice';
 import GoogleLogin from '../components/GoogleLogin';
+import logo from '/GradAI.png';
 
 const Login = () => {
   const [formData, setFormData] = useState({
@@ -82,16 +83,7 @@ const Login = () => {
               mb: 3,
             }}
           >
-            <Avatar
-              sx={{
-                bgcolor: 'primary.main',
-                width: 56,
-                height: 56,
-                mb: 2,
-              }}
-            >
-              <Chat fontSize="large" />
-            </Avatar>
+            <img src={logo} style={{ width: '70px', height: '70px' }} alt="GradAI" />
             
             <Typography variant="h4" component="h1" gutterBottom>
               Sign in to GradAI
