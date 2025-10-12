@@ -6,7 +6,7 @@ Follow these steps to get the AI Chat Platform running locally:
 
 Make sure you have installed:
 - Node.js (v16 or higher)
-- PostgreSQL (v12 or higher)
+- MongoDB (v5.0 or higher)
 - Git
 
 ## Tech Stack
@@ -22,21 +22,19 @@ Make sure you have installed:
 **Backend:**
 - Node.js (LTS version)
 - Express.js
-- PostgreSQL
+- MongoDB with Mongoose
 - Socket.IO for real-time notifications
 
 ## 2. Database Setup
 
-1. **Start PostgreSQL service**
-2. **Create database:**
-   ```sql
-   CREATE DATABASE ai_chat_platform;
-   ```
-3. **Create a user (optional):**
-   ```sql
-   CREATE USER ai_chat_user WITH PASSWORD 'your_password';
-   GRANT ALL PRIVILEGES ON DATABASE ai_chat_platform TO ai_chat_user;
-   ```
+1. **Start MongoDB service**
+   - On Windows: Run `mongod` or start MongoDB service
+   - On macOS: `brew services start mongodb-community`
+   - On Linux: `sudo systemctl start mongod`
+
+2. **MongoDB will automatically create the database when first used**
+   - Database name: `ai_chat_platform`
+   - No additional setup required
 
 ## 3. Environment Configuration
 
@@ -49,16 +47,13 @@ Make sure you have installed:
    ```env
    NODE_ENV=development
    PORT=5000
-   DB_HOST=localhost
-   DB_PORT=5432
-   DB_NAME=ai_chat_platform
-   DB_USER=ai_chat_user
-   DB_PASSWORD=your_password
+   MONGODB_URI=mongodb://localhost:27017/ai_chat_platform
    JWT_SECRET=your-super-secret-jwt-key-here
    GOOGLE_CLIENT_ID=your_google_client_id
    GOOGLE_CLIENT_SECRET=your_google_client_secret
    SESSION_SECRET=your-super-secret-session-key-here
    CLIENT_URL=http://localhost:3000
+   GEMINI_API_KEY=your_gemini_api_key_here
    ```
 
 ## 4. Google OAuth Setup (Optional)
@@ -96,9 +91,9 @@ This will start:
 ## Troubleshooting
 
 ### Database Connection Issues
-- Make sure PostgreSQL is running
-- Check database credentials in `.env`
-- Verify database exists
+- Make sure MongoDB is running
+- Check MongoDB URI in `.env`
+- Verify MongoDB service is accessible
 
 ### Port Already in Use
 - Backend (5000): Change `PORT` in `.env`

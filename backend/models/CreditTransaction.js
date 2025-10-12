@@ -17,7 +17,7 @@ const creditTransactionSchema = new mongoose.Schema({
   },
   transaction_type: {
     type: String,
-    enum: ['credit', 'debit', 'refund', 'bonus'],
+    enum: ['credit', 'debit', 'refund', 'bonus', 'chat_message', 'ai_response'],
     required: true
   },
   description: {

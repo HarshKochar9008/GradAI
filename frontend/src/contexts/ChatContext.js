@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useEffect } from 'react';
 import toast from 'react-hot-toast';
 import { useSelector, useDispatch } from 'react-redux';
 import { updateUser } from '../store/slices/authSlice';
+import axios from '../utils/axiosConfig';
 
 const ChatContext = createContext();
 
@@ -92,16 +93,18 @@ export const ChatProvider = ({ children }) => {
       return;
     }
 
+    const tempMessageId = `temp-${Date.now()}`;
+
     try {
       setSendingMessage(true);
 
       // Add user message to UI immediately
       const userMessage = {
-        id: `temp-${Date.now()}`,
+        id: tempMessageId,
         conversation_id: targetConversationId,
         content,
         message_type: 'user',
-        created_at: new Date().toISOString(),
+        createdAt: new Date().toISOString(),
         user_id: null // Will be set by backend
       };
 
@@ -130,7 +133,7 @@ export const ChatProvider = ({ children }) => {
       console.error('Failed to send message:', error);
       
       // Remove temp message on error
-      setMessages(prev => prev.filter(msg => msg.id !== `temp-${Date.now()}`));
+      setMessages(prev => prev.filter(msg => msg.id !== tempMessageId));
       
       const message = error.response?.data?.message || 'Failed to send message';
       toast.error(message);

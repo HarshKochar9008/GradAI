@@ -1,6 +1,6 @@
-# AI Chat Platform
+# GradAI - AI Chat Platform
 
-A complete LLM-based chat platform with authentication, organization management, and credit-based functionality. Built with React frontend and Node.js backend.
+A complete AI-powered chat platform with authentication, organization management, and credit-based functionality. Built with React frontend and Node.js backend, powered by Google Gemini AI.
 
 ## Features
 
@@ -32,6 +32,7 @@ A complete LLM-based chat platform with authentication, organization management,
 - Socket.IO
 - JWT Authentication
 - Bcrypt for password hashing
+- Google Gemini AI Integration
 
 ## Prerequisites
 
@@ -80,6 +81,11 @@ A complete LLM-based chat platform with authentication, organization management,
    SESSION_SECRET=your_session_secret_here
    CLIENT_URL=http://localhost:5173
    BACKEND_URL=http://localhost:5000
+   
+   # Gemini AI Configuration
+   GEMINI_API_KEY=your_gemini_api_key_here
+   MAX_TOKENS=2048
+   TEMPERATURE=0.7
    ```
 
 5. **Google OAuth Setup**
@@ -90,6 +96,12 @@ A complete LLM-based chat platform with authentication, organization management,
    - Create OAuth 2.0 credentials
    - Add authorized redirect URI: `http://localhost:5000/api/auth/google/callback`
    - Copy Client ID and Client Secret to your `.env` file
+
+6. **Gemini AI Setup**
+   
+   - Go to [Google AI Studio](https://makersuite.google.com/app/apikey)
+   - Create a new API key
+   - Copy the API key to your `.env` file as `GEMINI_API_KEY`
 
 ## Running the Application
 
@@ -240,8 +252,9 @@ ai-chat-platform/
 
 ## Development Notes
 
-- The current AI responses are placeholder implementations
-- To integrate with real LLM services, modify the `generateAIResponse` function in `backend/routes/chat.js`
+- The application uses Google Gemini AI for chat responses
+- AI responses are generated using the Gemini Pro model with conversation context
+- Credit system tracks token usage for both input and output
 - Consider implementing rate limiting and additional security measures for production
 - The application is designed to be easily extensible for additional features
 

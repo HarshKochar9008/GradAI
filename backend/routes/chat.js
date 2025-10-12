@@ -1,24 +1,48 @@
 const express = require('express');
-const { query, transaction } = require('../config/database');
 const { authenticateToken } = require('../middleware/auth');
+const GeminiService = require('../services/geminiService');
+const Conversation = require('../models/Conversation');
+const Message = require('../models/Message');
+const User = require('../models/User');
+const CreditTransaction = require('../models/CreditTransaction');
 
 const router = express.Router();
 
 // Get user's conversations
 router.get('/conversations', authenticateToken, async (req, res) => {
   try {
-    const result = await query(`
-      SELECT c.*, 
-             COUNT(m.id) as message_count,
-             MAX(m.created_at) as last_message_at
-      FROM conversations c
-      LEFT JOIN messages m ON c.id = m.conversation_id
-      WHERE c.user_id = $1 AND c.is_active = true
-      GROUP BY c.id
-      ORDER BY COALESCE(MAX(m.created_at), c.created_at) DESC
-    `, [req.user.id]);
+    const conversations = await Conversation.find({ 
+      user_id: req.user.id, 
+      is_active: true 
+    })
+    .populate('organization_id', 'name')
+    .sort({ updatedAt: -1 })
+    .lean();
 
-    res.json({ conversations: result.rows });
+    // Add message count and last message info to each conversation
+    const conversationsWithStats = await Promise.all(
+      conversations.map(async (conv) => {
+        const messageStats = await Message.aggregate([
+          { $match: { conversation_id: conv._id } },
+          {
+            $group: {
+              _id: null,
+              message_count: { $sum: 1 },
+              last_message_at: { $max: '$createdAt' }
+            }
+          }
+        ]);
+
+        return {
+          ...conv,
+          id: conv._id,
+          message_count: messageStats[0]?.message_count || 0,
+          last_message_at: messageStats[0]?.last_message_at || conv.updatedAt
+        };
+      })
+    );
+
+    res.json({ conversations: conversationsWithStats });
   } catch (error) {
     console.error('Get conversations error:', error);
     res.status(500).json({ message: 'Internal server error' });
@@ -30,13 +54,21 @@ router.post('/conversations', authenticateToken, async (req, res) => {
   try {
     const { title, organizationId } = req.body;
 
-    const result = await query(`
-      INSERT INTO conversations (user_id, organization_id, title)
-      VALUES ($1, $2, $3)
-      RETURNING *
-    `, [req.user.id, organizationId, title || 'New Conversation']);
+    const conversation = new Conversation({
+      user_id: req.user.id,
+      organization_id: organizationId || null,
+      title: title || 'New Conversation',
+      is_active: true
+    });
 
-    res.status(201).json({ conversation: result.rows[0] });
+    await conversation.save();
+
+    res.status(201).json({ 
+      conversation: {
+        ...conversation.toObject(),
+        id: conversation._id
+      }
+    });
   } catch (error) {
     console.error('Create conversation error:', error);
     res.status(500).json({ message: 'Internal server error' });
@@ -48,26 +80,31 @@ router.get('/conversations/:id/messages', authenticateToken, async (req, res) =>
   try {
     const { id } = req.params;
     const { page = 1, limit = 50 } = req.query;
-    const offset = (page - 1) * limit;
+    const skip = (page - 1) * limit;
 
     // Verify conversation belongs to user
-    const convResult = await query(
-      'SELECT id FROM conversations WHERE id = $1 AND user_id = $2',
-      [id, req.user.id]
-    );
+    const conversation = await Conversation.findOne({
+      _id: id,
+      user_id: req.user.id
+    });
 
-    if (convResult.rows.length === 0) {
+    if (!conversation) {
       return res.status(404).json({ message: 'Conversation not found' });
     }
 
-    const result = await query(`
-      SELECT * FROM messages
-      WHERE conversation_id = $1
-      ORDER BY created_at ASC
-      LIMIT $2 OFFSET $3
-    `, [id, limit, offset]);
+    const messages = await Message.find({ conversation_id: id })
+      .sort({ createdAt: 1 })
+      .limit(parseInt(limit))
+      .skip(skip)
+      .lean();
 
-    res.json({ messages: result.rows });
+    // Convert MongoDB _id to id for frontend compatibility
+    const formattedMessages = messages.map(msg => ({
+      ...msg,
+      id: msg._id
+    }));
+
+    res.json({ messages: formattedMessages });
   } catch (error) {
     console.error('Get messages error:', error);
     res.status(500).json({ message: 'Internal server error' });
@@ -76,195 +113,252 @@ router.get('/conversations/:id/messages', authenticateToken, async (req, res) =>
 
 // Send message
 router.post('/conversations/:id/messages', authenticateToken, async (req, res) => {
+  const session = await Conversation.startSession();
+  
   try {
-    const { id } = req.params;
-    const { content, messageType = 'user' } = req.body;
+    await session.withTransaction(async () => {
+      const { id } = req.params;
+      const { content, messageType = 'user' } = req.body;
 
-    if (!content || content.trim().length === 0) {
-      return res.status(400).json({ message: 'Message content is required' });
-    }
-
-    // Verify conversation belongs to user
-    const convResult = await query(
-      'SELECT id, organization_id FROM conversations WHERE id = $1 AND user_id = $2',
-      [id, req.user.id]
-    );
-
-    if (convResult.rows.length === 0) {
-      return res.status(404).json({ message: 'Conversation not found' });
-    }
-
-    const conversation = convResult.rows[0];
-
-    // Check if user has enough credits for AI response
-    let creditsUsed = 0;
-    if (messageType === 'user') {
-      creditsUsed = Math.ceil(content.length / 10); // 1 credit per 10 characters
-      
-      const userResult = await query(
-        'SELECT credits FROM users WHERE id = $1',
-        [req.user.id]
-      );
-
-      if (userResult.rows.length === 0) {
-        return res.status(404).json({ message: 'User not found' });
+      if (!content || content.trim().length === 0) {
+        throw new Error('Message content is required');
       }
 
-      const userCredits = userResult.rows[0].credits;
-      if (userCredits < creditsUsed) {
-        return res.status(400).json({ message: 'Insufficient credits' });
+      // Verify conversation belongs to user
+      const conversation = await Conversation.findOne({
+        _id: id,
+        user_id: req.user.id
+      }).session(session);
+
+      if (!conversation) {
+        throw new Error('Conversation not found');
       }
-    }
 
-    const result = await transaction(async (client) => {
-      // Insert user message
-      const messageResult = await client.query(`
-        INSERT INTO messages (conversation_id, user_id, content, message_type, credits_used)
-        VALUES ($1, $2, $3, $4, $5)
-        RETURNING *
-      `, [id, req.user.id, content, messageType, creditsUsed]);
+      // Check if user has enough credits for AI response
+      let creditsUsed = 0;
+      if (messageType === 'user') {
+        creditsUsed = Math.ceil(content.length / 10); // 1 credit per 10 characters
+        
+        const user = await User.findById(req.user.id).session(session);
 
-      // Update user credits
+        if (!user) {
+          throw new Error('User not found');
+        }
+
+        if (user.credits < creditsUsed) {
+          throw new Error('Insufficient credits');
+        }
+      }
+
+      // Create message
+      const message = new Message({
+        conversation_id: id,
+        user_id: req.user.id,
+        content,
+        message_type: messageType,
+        credits_used: creditsUsed
+      });
+
+      await message.save({ session });
+
+      // Update user credits if needed
       if (creditsUsed > 0) {
-        await client.query(
-          'UPDATE users SET credits = credits - $1 WHERE id = $2',
-          [creditsUsed, req.user.id]
+        await User.findByIdAndUpdate(
+          req.user.id,
+          { $inc: { credits: -creditsUsed } },
+          { session }
         );
 
         // Record credit transaction
-        await client.query(`
-          INSERT INTO credit_transactions (user_id, organization_id, amount, transaction_type, description, reference_id)
-          VALUES ($1, $2, $3, $4, $5, $6)
-        `, [
-          req.user.id,
-          conversation.organization_id,
-          creditsUsed,
-          'chat_message',
-          'Credit used for chat message',
-          messageResult.rows[0].id
-        ]);
+        const creditTransaction = new CreditTransaction({
+          user_id: req.user.id,
+          organization_id: conversation.organization_id,
+          amount: creditsUsed,
+          transaction_type: 'chat_message',
+          description: 'Credit used for chat message',
+          reference_id: message._id
+        });
+
+        await creditTransaction.save({ session });
       }
 
-      return messageResult.rows[0];
+      // Emit message to socket room
+      if (req.io) {
+        req.io.to(`conversation_${id}`).emit('new_message', {
+          ...message.toObject(),
+          id: message._id
+        });
+      }
+
+      res.status(201).json({ 
+        message: {
+          ...message.toObject(),
+          id: message._id
+        }
+      });
     });
-
-    // Emit message to socket room
-    if (req.io) {
-      req.io.to(`conversation_${id}`).emit('new_message', result);
-    }
-
-    res.status(201).json({ message: result });
   } catch (error) {
     console.error('Send message error:', error);
-    res.status(500).json({ message: 'Internal server error' });
+    
+    if (error.message === 'Message content is required') {
+      res.status(400).json({ message: error.message });
+    } else if (error.message === 'Conversation not found') {
+      res.status(404).json({ message: error.message });
+    } else if (error.message === 'User not found') {
+      res.status(404).json({ message: error.message });
+    } else if (error.message === 'Insufficient credits') {
+      res.status(400).json({ message: error.message });
+    } else {
+      res.status(500).json({ message: 'Internal server error' });
+    }
+  } finally {
+    await session.endSession();
   }
 });
 
-// Simulate AI response (placeholder for actual LLM integration)
+// Generate AI response using Gemini
 router.post('/conversations/:id/ai-response', authenticateToken, async (req, res) => {
+  const session = await Conversation.startSession();
+  
   try {
-    const { id } = req.params;
+    await session.withTransaction(async () => {
+      const { id } = req.params;
 
-    // Verify conversation belongs to user
-    const convResult = await query(
-      'SELECT id, organization_id FROM conversations WHERE id = $1 AND user_id = $2',
-      [id, req.user.id]
-    );
+      // Verify conversation belongs to user
+      const conversation = await Conversation.findOne({
+        _id: id,
+        user_id: req.user.id
+      }).session(session);
 
-    if (convResult.rows.length === 0) {
-      return res.status(404).json({ message: 'Conversation not found' });
-    }
+      if (!conversation) {
+        throw new Error('Conversation not found');
+      }
 
-    const conversation = convResult.rows[0];
+      // Get the last user message
+      const lastMessage = await Message.findOne({
+        conversation_id: id,
+        message_type: 'user'
+      })
+      .sort({ createdAt: -1 })
+      .session(session);
 
-    // Get the last user message
-    const lastMessageResult = await query(`
-      SELECT content FROM messages 
-      WHERE conversation_id = $1 AND message_type = 'user'
-      ORDER BY created_at DESC 
-      LIMIT 1
-    `, [id]);
+      if (!lastMessage) {
+        throw new Error('No user message found');
+      }
 
-    if (lastMessageResult.rows.length === 0) {
-      return res.status(400).json({ message: 'No user message found' });
-    }
+      // Get conversation history for context
+      const conversationHistory = await Message.find({
+        conversation_id: id,
+        createdAt: { $lt: lastMessage.createdAt }
+      })
+      .sort({ createdAt: 1 })
+      .limit(10)
+      .session(session);
 
-    const userMessage = lastMessageResult.rows[0].content;
-    const creditsUsed = Math.ceil(userMessage.length / 5); // AI responses cost more
+      // Initialize Gemini service and generate response
+      let aiResponse;
+      let creditsUsed;
+      
+      try {
+        const geminiService = new GeminiService();
+        
+        // Generate AI response using Gemini
+        aiResponse = await geminiService.generateResponse(
+          lastMessage.content, 
+          conversationHistory
+        );
 
-    // Check if user has enough credits
-    const userResult = await query(
-      'SELECT credits FROM users WHERE id = $1',
-      [req.user.id]
-    );
+        // Calculate credits based on actual token usage
+        const creditInfo = await geminiService.calculateCredits(
+          lastMessage.content, 
+          aiResponse
+        );
+        creditsUsed = creditInfo.totalCredits;
+      } catch (geminiError) {
+        console.error('Gemini service error:', geminiError);
+        
+        // Provide fallback response when Gemini fails
+        aiResponse = `I understand you said: "${lastMessage.content}". However, I'm currently unable to provide a full AI response due to a configuration issue with the AI service. Please check the API key configuration or contact support.`;
+        
+        // Use simple credit calculation for fallback
+        creditsUsed = Math.ceil(lastMessage.content.length / 10);
+      }
 
-    if (userResult.rows.length === 0) {
-      return res.status(404).json({ message: 'User not found' });
-    }
+      // Check if user has enough credits
+      const user = await User.findById(req.user.id).session(session);
 
-    const userCredits = userResult.rows[0].credits;
-    if (userCredits < creditsUsed) {
-      return res.status(400).json({ message: 'Insufficient credits' });
-    }
+      if (!user) {
+        throw new Error('User not found');
+      }
 
-    // Generate AI response (placeholder)
-    const aiResponse = generateAIResponse(userMessage);
+      if (user.credits < creditsUsed) {
+        throw new Error('Insufficient credits');
+      }
 
-    const result = await transaction(async (client) => {
-      // Insert AI message
-      const messageResult = await client.query(`
-        INSERT INTO messages (conversation_id, user_id, content, message_type, credits_used)
-        VALUES ($1, $2, $3, $4, $5)
-        RETURNING *
-      `, [id, req.user.id, aiResponse, 'ai', creditsUsed]);
+      // Create AI message
+      const aiMessage = new Message({
+        conversation_id: id,
+        user_id: req.user.id,
+        content: aiResponse,
+        message_type: 'assistant',
+        credits_used: creditsUsed
+      });
+
+      await aiMessage.save({ session });
 
       // Update user credits
-      await client.query(
-        'UPDATE users SET credits = credits - $1 WHERE id = $2',
-        [creditsUsed, req.user.id]
+      await User.findByIdAndUpdate(
+        req.user.id,
+        { $inc: { credits: -creditsUsed } },
+        { session }
       );
 
       // Record credit transaction
-      await client.query(`
-        INSERT INTO credit_transactions (user_id, organization_id, amount, transaction_type, description, reference_id)
-        VALUES ($1, $2, $3, $4, $5, $6)
-      `, [
-        req.user.id,
-        conversation.organization_id,
-        creditsUsed,
-        'ai_response',
-        'Credit used for AI response',
-        messageResult.rows[0].id
-      ]);
+      const creditTransaction = new CreditTransaction({
+        user_id: req.user.id,
+        organization_id: conversation.organization_id,
+        amount: creditsUsed,
+        transaction_type: 'ai_response',
+        description: `Credit used for AI response (${aiResponse.includes('configuration issue') ? 'Fallback' : 'Gemini'})`,
+        reference_id: aiMessage._id
+      });
 
-      return messageResult.rows[0];
+      await creditTransaction.save({ session });
+
+      // Emit AI response to socket room
+      if (req.io) {
+        req.io.to(`conversation_${id}`).emit('new_message', {
+          ...aiMessage.toObject(),
+          id: aiMessage._id
+        });
+      }
+
+      res.status(201).json({ 
+        message: {
+          ...aiMessage.toObject(),
+          id: aiMessage._id
+        }
+      });
     });
-
-    // Emit AI response to socket room
-    if (req.io) {
-      req.io.to(`conversation_${id}`).emit('new_message', result);
-    }
-
-    res.status(201).json({ message: result });
   } catch (error) {
     console.error('AI response error:', error);
-    res.status(500).json({ message: 'Internal server error' });
+    
+    if (error.message === 'Conversation not found') {
+      res.status(404).json({ message: error.message });
+    } else if (error.message === 'No user message found') {
+      res.status(400).json({ message: error.message });
+    } else if (error.message === 'User not found') {
+      res.status(404).json({ message: error.message });
+    } else if (error.message === 'Insufficient credits') {
+      res.status(400).json({ message: error.message });
+    } else {
+      res.status(500).json({ message: 'Failed to generate AI response. Please try again.' });
+    }
+  } finally {
+    await session.endSession();
   }
 });
 
-// Placeholder AI response generator
-const generateAIResponse = (userMessage) => {
-  const responses = [
-    "I understand you're asking about that. Let me provide some insights...",
-    "That's an interesting question. Based on my knowledge, here's what I can tell you...",
-    "I'd be happy to help you with that. Here's my response...",
-    "Thank you for your question. Let me break this down for you...",
-    "That's a great point. Here's what I think about this topic..."
-  ];
-  
-  const randomResponse = responses[Math.floor(Math.random() * responses.length)];
-  return `${randomResponse}\n\nThis is a placeholder AI response. In a real implementation, this would connect to an actual LLM service like OpenAI, Anthropic, or a self-hosted model.`;
-};
 
 module.exports = router;
 

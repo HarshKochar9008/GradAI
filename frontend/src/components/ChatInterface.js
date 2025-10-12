@@ -3,9 +3,12 @@ import { Send, Bot, User, MessageCircle, Coins } from 'lucide-react';
 import { useChat } from '../contexts/ChatContext';
 import { useSelector } from 'react-redux';
 import toast from 'react-hot-toast';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
+import rehypeHighlight from 'rehype-highlight';
 
 const ChatInterface = () => {
-  const { selectedConversation, messages, sendMessage, sendingMessage } = useChat();
+  const { selectedConversation, messages, sendMessage, sendingMessage, createConversation } = useChat();
   const user = useSelector((state) => state.auth.user);
   const [inputValue, setInputValue] = useState('');
   const [isTyping, setIsTyping] = useState(false);
@@ -24,7 +27,11 @@ const ChatInterface = () => {
 
   // Auto-scroll to bottom when new messages arrive
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    if (messagesEndRef.current) {
+      setTimeout(() => {
+        messagesEndRef.current.scrollIntoView({ behavior: 'smooth', block: 'end' });
+      }, 100);
+    }
   }, [messages]);
 
   // Show typing indicator when sending message
@@ -49,7 +56,12 @@ const ChatInterface = () => {
     setInputValue('');
 
     try {
-      await sendMessage(message);
+      // If no conversation is selected, create a new one
+      if (!selectedConversation) {
+        await createConversation(message);
+      } else {
+        await sendMessage(message);
+      }
     } catch (error) {
       console.error('Failed to send message:', error);
     }
@@ -75,9 +87,9 @@ const ChatInterface = () => {
       return;
     }
     
-    setInputValue(prompt);
     try {
-      await sendMessage(prompt);
+      // Always create a new conversation when clicking suggestions
+      await createConversation(prompt);
     } catch (error) {
       console.error('Failed to send message:', error);
     }
@@ -86,7 +98,7 @@ const ChatInterface = () => {
   return (
     <div className="chat-container">
       {/* Messages Area */}
-      <div className="messages-area">
+      <div className="messages-area" style={{ height: '100%', overflowY: 'auto' }}>
         {messages.length === 0 ? (
           <div className="welcome-screen">
             {/* Header */}
@@ -133,14 +145,49 @@ const ChatInterface = () => {
                   message.message_type === 'user' ? 'user-message' : 'ai-message'
                 }`}
               >
-                {message.message_type === 'ai' && (
+                {message.message_type === 'assistant' && (
                   <div className="avatar">
                     <Bot className="avatar-icon" />
                   </div>
                 )}
                 
                 <div className={`message-bubble ${message.message_type}`}>
-                  <p className="message-content">{message.content}</p>
+                  {message.message_type === 'assistant' ? (
+                    <div className="message-content markdown-content">
+                      <ReactMarkdown
+                        remarkPlugins={[remarkGfm]}
+                        rehypePlugins={[rehypeHighlight]}
+                        components={{
+                          // Custom components for better styling
+                          p: ({ children }) => <p className="markdown-paragraph">{children}</p>,
+                          ul: ({ children }) => <ul className="markdown-list">{children}</ul>,
+                          ol: ({ children }) => <ol className="markdown-list">{children}</ol>,
+                          li: ({ children }) => <li className="markdown-list-item">{children}</li>,
+                          strong: ({ children }) => <strong className="markdown-strong">{children}</strong>,
+                          em: ({ children }) => <em className="markdown-em">{children}</em>,
+                          code: ({ children, className }) => {
+                            const isInline = !className;
+                            if (isInline) {
+                              return <code className="markdown-inline-code">{children}</code>;
+                            }
+                            return <code className={className}>{children}</code>;
+                          },
+                          pre: ({ children }) => <pre className="markdown-pre">{children}</pre>,
+                          h1: ({ children }) => <h1 className="markdown-h1">{children}</h1>,
+                          h2: ({ children }) => <h2 className="markdown-h2">{children}</h2>,
+                          h3: ({ children }) => <h3 className="markdown-h3">{children}</h3>,
+                          h4: ({ children }) => <h4 className="markdown-h4">{children}</h4>,
+                          h5: ({ children }) => <h5 className="markdown-h5">{children}</h5>,
+                          h6: ({ children }) => <h6 className="markdown-h6">{children}</h6>,
+                          blockquote: ({ children }) => <blockquote className="markdown-blockquote">{children}</blockquote>,
+                        }}
+                      >
+                        {message.content}
+                      </ReactMarkdown>
+                    </div>
+                  ) : (
+                    <p className="message-content">{message.content}</p>
+                  )}
                 </div>
 
                 {message.message_type === 'user' && (

@@ -18,10 +18,8 @@ services:
         fromDatabase:
           name: gradai-mongodb
           property: connectionString
-      - key: OLLAMA_BASE_URL
-        value: https://gradai-ollama.onrender.com
-      - key: OLLAMA_MODEL
-        value: llama2
+      - key: GEMINI_API_KEY
+        sync: false
       - key: MAX_TOKENS
         value: 2048
       - key: TEMPERATURE
@@ -45,14 +43,6 @@ services:
       - key: REACT_APP_CLIENT_URL
         value: https://gradai-frontend.onrender.com
 
-  # Ollama Service (Note: This is a simplified setup - Ollama on Render may have limitations)
-  - type: web
-    name: gradai-ollama
-    env: docker
-    dockerfilePath: ./ollama.Dockerfile
-    envVars:
-      - key: OLLAMA_HOST
-        value: 0.0.0.0
 
 databases:
   - name: gradai-mongodb

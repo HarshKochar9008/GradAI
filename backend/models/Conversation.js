@@ -9,7 +9,8 @@ const conversationSchema = new mongoose.Schema({
   organization_id: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'Organization',
-    required: true
+    required: false,
+    default: null
   },
   title: {
     type: String,

@@ -1,6 +1,7 @@
 const express = require('express');
-const { query } = require('../config/database');
 const { authenticateToken } = require('../middleware/auth');
+const Notification = require('../models/Notification');
+const Organization = require('../models/Organization');
 
 const router = express.Router();
 
@@ -8,27 +9,29 @@ const router = express.Router();
 router.get('/', authenticateToken, async (req, res) => {
   try {
     const { page = 1, limit = 20, unreadOnly = false } = req.query;
-    const offset = (page - 1) * limit;
+    const skip = (page - 1) * limit;
 
-    let queryText = `
-      SELECT n.*, o.name as organization_name
-      FROM notifications n
-      LEFT JOIN organizations o ON n.organization_id = o.id
-      WHERE n.user_id = $1
-    `;
-
-    const queryParams = [req.user.id];
+    let query = { user_id: req.user.id };
 
     if (unreadOnly === 'true') {
-      queryText += ' AND n.is_read = false';
+      query.is_read = false;
     }
 
-    queryText += ' ORDER BY n.created_at DESC LIMIT $2 OFFSET $3';
-    queryParams.push(limit, offset);
+    const notifications = await Notification.find(query)
+      .populate('organization_id', 'name')
+      .sort({ createdAt: -1 })
+      .limit(parseInt(limit))
+      .skip(skip)
+      .lean();
 
-    const result = await query(queryText, queryParams);
+    // Format notifications for frontend compatibility
+    const formattedNotifications = notifications.map(notif => ({
+      ...notif,
+      id: notif._id,
+      organization_name: notif.organization_id?.name || null
+    }));
 
-    res.json({ notifications: result.rows });
+    res.json({ notifications: formattedNotifications });
   } catch (error) {
     console.error('Get notifications error:', error);
     res.status(500).json({ message: 'Internal server error' });
@@ -38,12 +41,12 @@ router.get('/', authenticateToken, async (req, res) => {
 // Get unread notification count
 router.get('/unread-count', authenticateToken, async (req, res) => {
   try {
-    const result = await query(
-      'SELECT COUNT(*) as count FROM notifications WHERE user_id = $1 AND is_read = false',
-      [req.user.id]
-    );
+    const count = await Notification.countDocuments({
+      user_id: req.user.id,
+      is_read: false
+    });
 
-    res.json({ count: parseInt(result.rows[0].count) });
+    res.json({ count });
   } catch (error) {
     console.error('Get unread count error:', error);
     res.status(500).json({ message: 'Internal server error' });
@@ -55,18 +58,22 @@ router.put('/:id/read', authenticateToken, async (req, res) => {
   try {
     const { id } = req.params;
 
-    const result = await query(`
-      UPDATE notifications 
-      SET is_read = true
-      WHERE id = $1 AND user_id = $2
-      RETURNING *
-    `, [id, req.user.id]);
+    const notification = await Notification.findOneAndUpdate(
+      { _id: id, user_id: req.user.id },
+      { is_read: true },
+      { new: true }
+    );
 
-    if (result.rows.length === 0) {
+    if (!notification) {
       return res.status(404).json({ message: 'Notification not found' });
     }
 
-    res.json({ notification: result.rows[0] });
+    res.json({ 
+      notification: {
+        ...notification.toObject(),
+        id: notification._id
+      }
+    });
   } catch (error) {
     console.error('Mark notification read error:', error);
     res.status(500).json({ message: 'Internal server error' });
@@ -76,9 +83,9 @@ router.put('/:id/read', authenticateToken, async (req, res) => {
 // Mark all notifications as read
 router.put('/mark-all-read', authenticateToken, async (req, res) => {
   try {
-    await query(
-      'UPDATE notifications SET is_read = true WHERE user_id = $1',
-      [req.user.id]
+    await Notification.updateMany(
+      { user_id: req.user.id },
+      { is_read: true }
     );
 
     res.json({ message: 'All notifications marked as read' });
@@ -93,13 +100,12 @@ router.delete('/:id', authenticateToken, async (req, res) => {
   try {
     const { id } = req.params;
 
-    const result = await query(`
-      DELETE FROM notifications 
-      WHERE id = $1 AND user_id = $2
-      RETURNING *
-    `, [id, req.user.id]);
+    const notification = await Notification.findOneAndDelete({
+      _id: id,
+      user_id: req.user.id
+    });
 
-    if (result.rows.length === 0) {
+    if (!notification) {
       return res.status(404).json({ message: 'Notification not found' });
     }
 
