@@ -38,8 +38,8 @@
     "vitest": "^0.34.6"
   },
   "scripts": {
-    "dev": "vite",
-    "build": "vite build",
+    "dev": "node initiate && vite",
+    "build": "node initiate && vite build",
     "preview": "vite preview",
     "test": "vitest",
     "test:ui": "vitest --ui",

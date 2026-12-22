@@ -4,16 +4,23 @@
   "description": "A complete LLM-based chat platform with authentication and organization management",
   "main": "index.js",
   "scripts": {
-    "dev": "concurrently \"npm run server\" \"npm run client\"",
+    "dev": "node initiate && concurrently \"npm run server\" \"npm run client\"",
     "server": "cd backend && npm run dev",
     "client": "cd frontend && npm run dev",
-    "build": "cd frontend && npm run build",
+    "build": "node initiate && cd frontend && npm run build",
     "preview": "cd frontend && npm run preview",
     "test": "cd frontend && npm run test",
     "lint": "cd frontend && npm run lint",
     "install-all": "npm install && cd backend && npm install && cd ../frontend && npm install"
   },
-  "keywords": ["ai", "chat", "llm", "authentication", "react", "node"],
+  "keywords": [
+    "ai",
+    "chat",
+    "llm",
+    "authentication",
+    "react",
+    "node"
+  ],
   "author": "",
   "license": "MIT",
   "devDependencies": {
